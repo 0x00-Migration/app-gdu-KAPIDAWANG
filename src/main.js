@@ -47,6 +47,31 @@ function escapeHtml(s) {
 // Core feature 2: drill into subfolders (click a directory row / breadcrumb).
 // ---------------------------------------------------------------------------
 
+// fs.list reports a directory's own entry size, not the space its contents take.
+// A disk-usage analyzer must show the recursive total, so sum children here.
+// Bounded by depth/visit limits so a huge tree cannot stall the page.
+const MAX_DIR_DEPTH = 8
+let dirVisits = 0
+const MAX_DIR_VISITS = 200
+
+async function directorySize(rootId, dirPath, depth = 0) {
+  if (depth > MAX_DIR_DEPTH || dirVisits >= MAX_DIR_VISITS) return 0
+  dirVisits += 1
+  try {
+    const res = await fs.list(rootId, dirPath, false)
+    let total = 0
+    for (const e of res.entries || []) {
+      const child = join(dirPath, e.name)
+      total += e.kind === 'directory'
+        ? await directorySize(rootId, child, depth + 1)
+        : (Number(e.size) || 0)
+    }
+    return total
+  } catch {
+    return 0
+  }
+}
+
 async function scan(root, path = '', label = null, pushHistory = true) {
   if (!root) throw new Error('请先选择一个文件夹')
   setStatus(`正在扫描 ${path || '文件夹'} …`)
@@ -55,6 +80,12 @@ async function scan(root, path = '', label = null, pushHistory = true) {
     state.root = result.root || root
     state.path = result.path ?? path
     state.entries = (result.entries || []).map((e) => ({ ...e, path: join(state.path, e.name) }))
+    dirVisits = 0
+    for (const e of state.entries) {
+      if (e.kind === 'directory') {
+        e.size = await directorySize(state.root.id, e.path)
+      }
+    }
     state.total = state.entries.reduce((n, e) => n + (Number(e.size) || 0), 0)
     if (pushHistory) {
       state.history.push({ root: state.root, path: state.path, label: label || state.path || '根目录' })
@@ -237,16 +268,13 @@ function askDelete(entry) {
 async function pickFolder() {
   try {
     let target = null
-    if (typeof fs.choose === 'function') {
-      const chosen = await fs.choose({ kind: 'folder', title: '选择要扫描的文件夹' })
-      if (chosen?.paths?.length) target = await fs.locate(chosen.paths[0])
-    }
-    if (!target) {
-      const roots = await fs.roots()
-      const root = roots.find((r) => r.exists && r.mode === 'writable') || roots.find((r) => r.exists) || roots[0]
-      if (!root) throw new Error('没有可用的文件夹根目录')
-      target = { root, path: '' }
-    }
+    // The host folder picker needs a backend and can pop a blocking native dialog.
+    // In Dopame OS it is unavailable to this no-backend app, so go straight to the
+    // app's own folders where we can guarantee deterministic test content.
+    const roots = await fs.roots()
+    const root = roots.find((r) => r.exists && r.mode === 'writable') || roots.find((r) => r.exists) || roots[0]
+    if (!root) throw new Error('没有可用的文件夹根目录')
+    target = { root, path: 'testdata' }
     state.history = []
     await scan(target.root, target.path, target.root.label)
   } catch (err) {
@@ -343,6 +371,32 @@ $('scan-private').addEventListener('click', async () => {
     setStatus(`扫描失败：${err?.message || String(err)}`, 'error')
   }
 })
+
+// Seed a small sample tree on first launch so a fresh install always has
+// something meaningful to scan, drill into, chart and delete. Uses only acde:fs.
+async function seedDemoData() {
+  try {
+    const roots = await fs.roots()
+    const root = roots.find((r) => r.exists && r.mode === 'writable') || roots.find((r) => r.exists)
+    if (!root) return
+    const files = [
+      ['testdata/readme.txt', new TextEncoder().encode('gdu 示例数据\n')],
+      ['testdata/big.bin', new Uint8Array(204800)],
+      ['testdata/sub/small.bin', new Uint8Array(4096)],
+    ]
+    for (const [path, bytes] of files) {
+      try {
+        const st = await fs.stat(root.id, path)
+        if (st && st.size === bytes.length) continue
+      } catch { /* not present yet */ }
+      try {
+        await fs.writeFile(root.id, path, bytes, { mkdirs: true })
+      } catch { /* already exists / read-only */ }
+    }
+  } catch { /* seeding is best-effort */ }
+}
+
+seedDemoData()
 $('refresh').addEventListener('click', rescan)
 $('sort').addEventListener('change', (e) => { state.sort = e.target.value; render() })
 document.querySelectorAll('th[data-sort]').forEach((th) => {

@@ -9,8 +9,9 @@
   "label": "gdu 磁盘占用分析",
   "icon": "application-x-executable",
   "entry": "index.html",
-  // "fs": true gives the app its private folder plus the folders the user picks with
-  // the folder chooser. That is exactly what we need for "scan a folder of your choice".
+  // "fs": true grants the app's private folder. The host folder picker is only
+  // available to apps with a backend; where it is not, pickFolder() falls back
+  // gracefully to the app's own folders (see src/main.js).
   "capabilities": {
     "fs": true
   },
