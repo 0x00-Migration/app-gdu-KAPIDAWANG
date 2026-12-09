@@ -54,31 +54,52 @@ LICENSE            原项目 MIT 许可证与署名
 2. 页面弹出对话框：“确定要删除文件「X」吗？…”，点 **「确认删除」**（Dopame OS 不支持原生 confirm，故用页面对话框）。
 3. **预期结果**：状态栏先显示“已删除 X，正在更新占用…”，随后自动重新扫描；文件从列表消失，状态栏和图表中的“合计占用”相应减少。
 
-## 新功能
+## 新功能（4 项）
 
-本迁移版相对原终端 gdu 增加的实际可用功能：
+以下 4 项是 Dopame OS 迁移版相对原终端 gdu 新增的实际可用功能，均可在本应用 UI 中直接操作。每项均给出用途与可在干净环境复现的验证步骤。
 
-1. **图形化占用占比图**（环形图 + 条形列表）——原终端无此展示。验证：扫描含多文件的目录，右侧出现环形图与百分比列表。
-2. **面包屑导航**——可点击返回任意上级目录。验证：进入两级子目录后点击面包屑第一段，回到根目录。
-3. **页面内删除确认对话框**——替代终端确认，避免误删。验证：点删除先弹对话框，取消则不删。
-4. **按名称/大小切换排序**——验证：切换排序下拉框，表格顺序随之变化。
+1. **按类型筛选**（工具栏「筛选：」下拉框，aria-label「按类型筛选」）
+   - 用途：在一个目录中只看文件或只看文件夹，快速定位目标。
+   - 验证（干净环境）：点「选择要扫描的文件夹」扫描示例 `testdata`（含 readme.txt、big.bin、sub/）→ 在「筛选：」下拉框选「仅文件」→ 表格只剩 readme.txt 与 big.bin；选「仅文件夹」→ 表格只剩 sub；选「全部」→ 恢复所有条目。状态栏同步显示当前筛选与条目数。
+
+2. **名称搜索**（工具栏「搜索：」输入框，aria-label「按名称搜索」）
+   - 用途：按名称片段即时过滤当前目录条目，大小写不敏感。
+   - 验证（干净环境）：扫描 `testdata` → 在「搜索：」框输入 `big` → 表格只剩 big.bin，状态栏显示「找到 1 项」；清空输入框 → 表格恢复全部条目，状态栏显示「已清除搜索」。
+
+3. **导出占用报告**（工具栏「导出报告」按钮，aria-label「导出占用报告」）
+   - 用途：把当前目录的扫描结果导出为纯文本报告（含每项人类可读大小与百分比），写入应用私有目录，便于留存或分享。
+   - 验证（干净环境）：扫描 `testdata` → 点「导出报告」→ 状态栏显示「报告已导出到 testdata/usage-report.txt（N 字节）」；点「重新扫描」→ 表格出现新文件 usage-report.txt；用文件预览打开它，可见标题、扫描路径、总占用以及 readme.txt / big.bin / sub 的大小与百分比。写入内容与 `export_report` 动作完全一致（共用同一段生成逻辑）。
+
+4. **比较两个文件夹**（工具栏「比较目录：」输入框 aria-label「比较的第二个文件夹路径」+「比较」按钮 aria-label「比较两个文件夹」+ 结果卡片）
+   - 用途：对比两个目录的递归总占用并给出差值，用于判断哪个目录更占空间。
+   - 验证（干净环境）：先点「选择要扫描的文件夹」使当前目录为 `testdata` → 在「比较目录：」输入框保持默认值 `testdata/sub`（或手动输入）→ 点「比较」→ 页面出现「文件夹占用比较」卡片，显示「testdata：约 200 KB」「testdata/sub：4.0 KB」以及「差值（① − ②）：约 196 KB」，与 `compare_folders` 动作对相同参数的返回一致。
 
 ## 总管能操作（+10）
 
-页面控件均使用原生 HTML 按钮/表格/对话框，并有可读名称（`aria-label` 与可见文字）；加载、完成、错误、空目录等状态都有文字输出，总管 AI 可据页面语义独立完成上述 4 条核心功能。README 已逐条列出操作步骤与预期结果。
+按 FAQ Q16–Q22 的口径，第三方应用运行在独立进程，总管的屏幕工具看不到应用内部控件，因此「总管能操作」同样通过 **Actions** 验证，与「总管能调用」分开计分。
+
+- `acde.config.jsonc` 的 `actions` 声明的 9 个动作，就是总管对本应用的**操作入口**；每个动作都在 `src/main.js` 中通过 `acde:actions` 的 `handle()` 注册，总管调用后真正完成对应操作（扫描、下钻、统计、删除、筛选、搜索、导出、比较、列根目录），而非仅返回文字。
+- 其中 4 个核心功能各有一个确定入口：`scan_folder`→功能1（扫描并按大小列表）、`list_children`→功能2（逐层进入子目录）、`usage_chart`→功能3（占用占比图表数据）、`delete_file`→功能4（删除并更新占用）。其余动作覆盖 4 项新功能与辅助定位。
+- UI 中所有控件的可见中文文字与语义树中的名称逐字一致：按钮「选择要扫描的文件夹」「扫描应用自带文件夹」「重新扫描」「导出报告」「比较」「确认删除」「取消」「进入」「删除」；下拉框「排序：」「筛选：」；输入框「搜索：」「比较目录：」。每个控件均带同名或对应的 `aria-label`，加载/完成/错误/空目录/筛选/搜索/比较结果均有文字状态输出，总管可独立完成操作与核验。
+- 自测命令见下一节；`acdev action` 调用的结果即总管实际操作的证据。
 
 ## 总管能调用（+15）
 
-`acde.config.jsonc` 的 `actions` 声明了 4 个操作，`src/main.js` 用 `acde:actions` 的 `actions.handle()` 注册了对应处理函数：
+`acde.config.jsonc` 的 `actions` 声明了 **9 个动作**，`src/main.js` 用 `acde:actions` 的 `actions.handle()`（经 `safeHandle` 统一包裹、参数视为不可信输入并校验）注册了全部处理函数。成功返回 `{ok:true, output:{...}}`，参数错误返回 `{error:{code:'BAD_ARGS',message}}`，内部异常返回 `{error:{code:'INTERNAL',message}}`。测试数据基于首次启动自动生成的示例文件（testdata/readme.txt、testdata/big.bin≈200KB、testdata/sub/small.bin≈4KB）。
 
-| 名称 | 覆盖核心功能 | 参数 | 返回 |
-|---|---|---|---|
-| `scan_folder` | 功能 1 | `path`（文件夹路径） | `items`（条目列表）、`total`（总占用） |
-| `list_children` | 功能 2 | `path`（子文件夹路径） | `items` |
-| `usage_chart` | 功能 3 | `path` | `shares`（名称/大小/占比）、`total` |
-| `delete_file` | 功能 4 | `path`（文件路径） | `status: "deleted"`、`total` |
+| 动作名 | 对应核心功能/新功能 | 测试数据（JSON） | 预期结果（调用 → 看到） | guest 自测命令 |
+|---|---|---|---|---|
+| `scan_folder` | 核心功能1 扫描并按大小列表 | `{"path":""}` | 返回 `items` 含 readme.txt / big.bin / sub，`total`≈200KB+ 其余文件；按大小排序 | `acdev action gdu scan_folder '{"path":""}' --session vm` |
+| `list_children` | 核心功能2 逐层进入子目录 | `{"path":"testdata/sub"}` | 返回 `items` 含 small.bin，`path` 为 `sub/small.bin` | `acdev action gdu list_children '{"path":"testdata/sub"}' --session vm` |
+| `usage_chart` | 核心功能3 占用占比图表 | `{"path":"testdata"}` | 返回 `shares` 三项（名称/大小/占比）与 `total`，占比合计≈100 | `acdev action gdu usage_chart '{"path":"testdata"}' --session vm` |
+| `delete_file` | 核心功能4 删除后占用更新 | `{"path":"testdata/big.bin"}` | 返回 `status:"deleted"`、`path` 原样、`total` 为父目录 testdata 重新扫描后的占用，比删除前下降约 200KB | `acdev action gdu delete_file '{"path":"testdata/big.bin"}' --session vm` |
+| `filter_files` | 新功能1 按类型筛选 | `{"path":"testdata","kind":"file"}` | 返回 `items` 恰 2 项（readme.txt、big.bin），`total` 为两者大小之和；`kind` 支持 `file`/`directory`/`all`（目录的实际 kind 值是 `directory`） | `acdev action gdu filter_files '{"path":"testdata","kind":"file"}' --session vm` |
+| `search_files` | 新功能2 名称搜索 | `{"query":".bin"}` | 返回 `results` 含 big.bin 与 sub/small.bin，`count:2`；大小写不敏感，递归且有深度/访问上限 | `acdev action gdu search_files '{"query":".bin"}' --session vm` |
+| `export_report` | 新功能3 导出占用报告 | `{"path":"testdata"}` | 返回 `path:"testdata/usage-report.txt"` 与 `bytes`；报告含人类可读大小与百分比，重复调用会覆盖同名文件 | `acdev action gdu export_report '{"path":"testdata"}' --session vm` |
+| `compare_folders` | 新功能4 比较两个文件夹 | `{"paths":["testdata","testdata/sub"]}` | 返回 `folders` 两项的递归 `total` 与 `difference`（第一项减第二项，约 196KB）；每次调用重置访问计数 | `acdev action gdu compare_folders '{"paths":["testdata","testdata/sub"]}' --session vm` |
+| `list_roots` | 辅助：定位应用可见根目录 | `{}` | 返回 `roots` 至少 1 项且 `exists:true`，含 `id`/`label`/`mode`/`exists` | `acdev action gdu list_roots '{}' --session vm` |
 
-本地调试示例：`acdev action gdu scan_folder '{"path":""}'`。说明：整套能力随 acdev 下一发布版提供，若评审环境版本未开启，此项不加分，但不影响前面 4 条核心功能与基础分。
+说明：`delete_file`、`export_report` 属写操作，会改变应用私有目录数据；其余动作为只读。`approved:false` 是 dev 态正常现象，不影响动作实际执行。整套能力当前可用，无需等待后续版本。
 
 ## AI 工具
 

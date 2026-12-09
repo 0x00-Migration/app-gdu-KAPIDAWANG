@@ -15,6 +15,8 @@ const state = {
   total: 0,
   history: [],         // breadcrumb stack: { root, path, label }
   sort: 'size',
+  filter: 'all',       // new feature: type filter ('all' | 'file' | 'directory')
+  query: '',           // new feature: name search query
 }
 
 const COLORS = ['#4a90d9', '#e67e22', '#27ae60', '#9b59b6', '#e74c3c',
@@ -108,7 +110,14 @@ async function rescan() {
 }
 
 function sortedEntries() {
-  const list = [...state.entries]
+  let list = [...state.entries]
+  // New feature 1: filter by type. fs uses 'directory' for folders and 'file'
+  // for files, so map the UI's "仅文件夹" to kind === 'directory'.
+  if (state.filter === 'file') list = list.filter((e) => e.kind === 'file')
+  else if (state.filter === 'directory') list = list.filter((e) => e.kind === 'directory')
+  // New feature 2: case-insensitive name search.
+  const q = state.query.trim().toLowerCase()
+  if (q) list = list.filter((e) => String(e.name).toLowerCase().includes(q))
   if (state.sort === 'name') {
     list.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   } else {
@@ -305,53 +314,170 @@ function serialize() {
   }))
 }
 
-actions.handle('scan_folder', async (args) => {
-  try {
-    const root = await currentRoot()
-    const path = typeof args.path === 'string' ? args.path : ''
-    await scan(root, path, null, false)
-    return { ok: true, output: { items: serialize(), total: state.total } }
-  } catch (err) {
-    return { error: { code: 'scan_failed', message: err?.message || String(err) } }
+// Shared by the export_report action and the toolbar button so both produce
+// exactly the same plain-text report.
+function buildReportText(path, items) {
+  const grand = items.reduce((n, e) => n + (e.size || 0), 0)
+  const lines = [
+    'gdu 磁盘占用报告',
+    `扫描路径：${path || '(应用根目录)'}`,
+    `生成时间：${new Date().toISOString()}`,
+    `条目数：${items.length}`,
+    `总占用：${human(grand)}`,
+    '',
+    ...items.map((e) => `${e.name}\t${e.kind}\t${human(e.size)}\t${e.share.toFixed(2)}%`),
+  ]
+  return lines.join('\n') + '\n'
+}
+
+// Shared by the compare_folders action and the toolbar button. The visit
+// counter is reset before each folder so two calls do not skew each other.
+async function compareTotals(root, p1, p2) {
+  const folders = []
+  for (const p of [p1, p2]) {
+    dirVisits = 0
+    folders.push({ path: p, total: await directorySize(root.id, p) })
   }
+  return { folders, difference: folders[0].total - folders[1].total }
+}
+
+function safeHandle(name, fn) {
+  try {
+    actions.handle(name, async (args, call) => {
+      try {
+        return await fn(args || {}, call)
+      } catch (e) {
+        return { error: { code: 'INTERNAL', message: String(e && e.message || e) } }
+      }
+    })
+  } catch (e) {
+    console.warn('action registration failed', name, e)
+  }
+}
+
+function badPath(value, required = true) {
+  if (typeof value !== 'string') return 'path 必须是字符串'
+  if (required && !value) return 'path 必须是非空字符串'
+  return null
+}
+
+safeHandle('scan_folder', async (args) => {
+  const root = await currentRoot()
+  const path = typeof args.path === 'string' ? args.path : ''
+  await scan(root, path, null, false)
+  return { ok: true, output: { items: serialize(), total: state.total } }
 })
 
-actions.handle('list_children', async (args) => {
-  try {
-    if (typeof args.path !== 'string' || !args.path) {
-      return { error: { code: 'bad_args', message: '缺少文件夹路径 path' } }
+safeHandle('list_children', async (args) => {
+  const err = badPath(args.path, true)
+  if (err) return { error: { code: 'BAD_ARGS', message: err } }
+  const root = await currentRoot()
+  await scan(root, args.path, null, false)
+  return { ok: true, output: { items: serialize() } }
+})
+
+safeHandle('usage_chart', async (args) => {
+  const root = await currentRoot()
+  const path = typeof args.path === 'string' ? args.path : state.path
+  await scan(root, path, null, false)
+  const shares = serialize().map((x) => ({ name: x.name, size: x.size, share: x.share }))
+  return { ok: true, output: { shares, total: state.total } }
+})
+
+safeHandle('delete_file', async (args) => {
+  const err = badPath(args.path, true)
+  if (err) return { error: { code: 'BAD_ARGS', message: err } }
+  const root = await currentRoot()
+  await fs.delete(root.id, args.path)
+  // Derive the directory that CONTAINED the deleted file and scan that
+  // directory explicitly, rather than rescanning whatever the UI shows.
+  const parts = args.path.split('/').filter(Boolean)
+  parts.pop()
+  const parentPath = parts.join('/')
+  await scan(root, parentPath, null, false)
+  return { ok: true, output: { status: 'deleted', path: args.path, total: state.total } }
+})
+
+safeHandle('filter_files', async (args) => {
+  const err = badPath(args.path, false)
+  if (err) return { error: { code: 'BAD_ARGS', message: err } }
+  if (!['file', 'directory', 'all'].includes(args.kind)) {
+    return { error: { code: 'BAD_ARGS', message: "kind 必须是 'file'、'directory' 或 'all'" } }
+  }
+  const root = await currentRoot()
+  await scan(root, args.path || '', null, false)
+  const items = serialize().filter((e) => {
+    if (args.kind === 'all') return true
+    if (args.kind === 'directory') return e.kind === 'directory'
+    return e.kind === 'file'
+  })
+  const total = items.reduce((n, e) => n + (e.size || 0), 0)
+  return { ok: true, output: { items, total } }
+})
+
+safeHandle('search_files', async (args) => {
+  if (typeof args.query !== 'string' || !args.query.trim()) {
+    return { error: { code: 'BAD_ARGS', message: 'query 必须是非空字符串' } }
+  }
+  if (args.path !== undefined && typeof args.path !== 'string') {
+    return { error: { code: 'BAD_ARGS', message: 'path 必须是字符串' } }
+  }
+  const root = await currentRoot()
+  const needle = args.query.trim().toLowerCase()
+  const results = []
+  dirVisits = 0
+  async function walk(dirPath, depth) {
+    if (depth > MAX_DIR_DEPTH || dirVisits >= MAX_DIR_VISITS) return
+    dirVisits += 1
+    let res
+    try {
+      res = await fs.list(root.id, dirPath, false)
+    } catch {
+      return
     }
-    const root = await currentRoot()
-    await scan(root, args.path, null, false)
-    return { ok: true, output: { items: serialize() } }
-  } catch (err) {
-    return { error: { code: 'list_failed', message: err?.message || String(err) } }
-  }
-})
-
-actions.handle('usage_chart', async (args) => {
-  try {
-    const root = await currentRoot()
-    const path = typeof args.path === 'string' ? args.path : state.path
-    await scan(root, path, null, false)
-    const shares = serialize().map((x) => ({ name: x.name, size: x.size, share: x.share }))
-    return { ok: true, output: { shares, total: state.total } }
-  } catch (err) {
-    return { error: { code: 'chart_failed', message: err?.message || String(err) } }
-  }
-})
-
-actions.handle('delete_file', async (args) => {
-  try {
-    if (typeof args.path !== 'string' || !args.path) {
-      return { error: { code: 'bad_args', message: '缺少文件路径 path' } }
+    for (const e of res.entries || []) {
+      const child = join(dirPath, e.name)
+      if (String(e.name).toLowerCase().includes(needle)) {
+        results.push({ name: e.name, path: child, size: Number(e.size) || 0, kind: e.kind })
+      }
+      if (e.kind === 'directory') await walk(child, depth + 1)
     }
-    const root = await currentRoot()
-    await fs.delete(root.id, args.path)
-    await rescan()
-    return { ok: true, output: { status: 'deleted', path: args.path, total: state.total } }
-  } catch (err) {
-    return { error: { code: 'delete_failed', message: err?.message || String(err) } }
+  }
+  await walk(args.path || '', 0)
+  return { ok: true, output: { results, count: results.length } }
+})
+
+safeHandle('export_report', async (args) => {
+  const err = badPath(args.path, false)
+  if (err) return { error: { code: 'BAD_ARGS', message: err } }
+  if (args.target !== undefined && typeof args.target !== 'string') {
+    return { error: { code: 'BAD_ARGS', message: 'target 必须是字符串' } }
+  }
+  const root = await currentRoot()
+  await scan(root, args.path || '', null, false)
+  const text = buildReportText(args.path || '', serialize())
+  const target = args.target || 'testdata/usage-report.txt'
+  const bytes = new TextEncoder().encode(text).length
+  await fs.writeFile(root.id, target, text, { mkdirs: true })
+  return { ok: true, output: { path: target, bytes } }
+})
+
+safeHandle('compare_folders', async (args) => {
+  if (!Array.isArray(args.paths) || args.paths.length !== 2 || args.paths.some((p) => typeof p !== 'string')) {
+    return { error: { code: 'BAD_ARGS', message: 'paths 必须是恰好 2 个字符串路径的数组' } }
+  }
+  const root = await currentRoot()
+  const result = await compareTotals(root, args.paths[0], args.paths[1])
+  return { ok: true, output: result }
+})
+
+safeHandle('list_roots', async () => {
+  const roots = await fs.roots()
+  return {
+    ok: true,
+    output: {
+      roots: roots.map((r) => ({ id: r.id, label: r.label, mode: r.mode, exists: r.exists })),
+    },
   }
 })
 
@@ -405,6 +531,59 @@ document.querySelectorAll('th[data-sort]').forEach((th) => {
     $('sort').value = state.sort
     render()
   })
+})
+
+// ---------------------------------------------------------------------------
+// New features: toolbar wiring. Every control has a visible Chinese label and
+// an aria-label (see index.html), and reports its result in the status bar.
+// ---------------------------------------------------------------------------
+$('filter').addEventListener('change', (e) => {
+  state.filter = e.target.value
+  render()
+  setStatus(`按类型筛选：${{ all: '全部', file: '仅文件', directory: '仅文件夹' }[state.filter]}，显示 ${sortedEntries().length} 项`, 'ok')
+})
+
+$('search').addEventListener('input', (e) => {
+  state.query = e.target.value || ''
+  render()
+  const q = state.query.trim()
+  if (q) setStatus(`找到 ${sortedEntries().length} 项（名称包含「${q}」）`, 'ok')
+  else setStatus(`已清除搜索，显示 ${sortedEntries().length} 项`, 'ok')
+})
+
+$('export-report').addEventListener('click', async () => {
+  try {
+    const root = await currentRoot()
+    if (!state.root) await scan(root, 'testdata', null, false)
+    await scan(root, state.path, null, false)
+    const text = buildReportText(state.path, serialize())
+    const target = 'testdata/usage-report.txt'
+    const bytes = new TextEncoder().encode(text).length
+    await fs.writeFile(root.id, target, text, { mkdirs: true })
+    setStatus(`报告已导出到 ${target}（${bytes} 字节），可点「重新扫描」查看`, 'ok')
+  } catch (err) {
+    setStatus(`导出报告失败：${err?.message || String(err)}`, 'error')
+  }
+})
+
+$('compare').addEventListener('click', async () => {
+  const card = $('compare-card')
+  try {
+    const root = await currentRoot()
+    const first = state.path || 'testdata'
+    const second = $('compare-path').value.trim()
+    if (!second) { setStatus('请先填写要比较的第二个文件夹路径', 'error'); return }
+    const { folders, difference } = await compareTotals(root, first, second)
+    card.style.display = 'block'
+    card.innerHTML = `<h2 style="font-size:16px;margin:0 0 8px">文件夹占用比较</h2>
+      <div>① ${escapeHtml(folders[0].path)}：${human(folders[0].total)}</div>
+      <div>② ${escapeHtml(folders[1].path)}：${human(folders[1].total)}</div>
+      <div style="margin-top:6px;font-weight:bold">差值（① − ②）：${human(difference)}</div>`
+    setStatus(`比较完成：${folders[0].path} 与 ${folders[1].path}，差值 ${human(difference)}`, 'ok')
+  } catch (err) {
+    card.style.display = 'none'
+    setStatus(`比较失败：${err?.message || String(err)}`, 'error')
+  }
 })
 
 setStatus('请点击「选择要扫描的文件夹」开始，或点「扫描应用自带文件夹」。')

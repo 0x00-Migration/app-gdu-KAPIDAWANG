@@ -18,11 +18,12 @@
   "optional": [],
   "services": [],
   // Operations exposed to the Dopame OS 总管 (manager AI). These cover the four
-  // required core features. Handlers are registered in src/main.js via acde:actions.
+  // required core features plus five added operations. Handlers are registered
+  // in src/main.js via acde:actions.handle(name, fn).
   "actions": [
     {
       "name": "scan_folder",
-      "description": "扫描指定文件夹并返回按大小排序的文件与子文件夹列表（核心功能1）。参数 path 是应用可见的文件夹路径（相对根目录）。",
+      "description": "扫描指定文件夹并返回按大小排序的文件与子文件夹列表（核心功能1）。参数 path 是应用可见的文件夹路径（相对根目录），空字符串表示根目录。返回 {ok:true, output:{items:[{name,kind,size,path,share}], total}}，其中 share 为 0-100 的百分比数字。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -33,15 +34,33 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "items": { "type": "array", "items": { "type": "object" } },
-          "total": { "type": "number" }
+          "ok": { "type": "boolean", "description": "成功标志，始终为 true" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "kind": { "type": "string", "description": "fs 返回的 kind：'directory' 或 'file' 等" },
+                    "size": { "type": "number" },
+                    "path": { "type": "string" },
+                    "share": { "type": "number", "description": "占当前文件夹总量的百分比，0-100" }
+                  }
+                }
+              },
+              "total": { "type": "number" }
+            }
+          }
         }
       },
-      "annotations": { "destructive": false }
+      "annotations": { "readOnly": true, "destructive": false }
     },
     {
       "name": "list_children",
-      "description": "逐层进入某个子文件夹，列出它的子文件夹和文件（核心功能2）。参数 path 是子文件夹路径。",
+      "description": "逐层进入某个子文件夹，列出它的子文件夹和文件（核心功能2）。参数 path 是子文件夹路径。返回 {ok:true, output:{items:[{name,kind,size,path,share}]}}。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -52,14 +71,32 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "items": { "type": "array", "items": { "type": "object" } }
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "size": { "type": "number" },
+                    "path": { "type": "string" },
+                    "share": { "type": "number", "description": "占当前文件夹总量的百分比，0-100" }
+                  }
+                }
+              }
+            }
+          }
         }
       },
-      "annotations": { "destructive": false }
+      "annotations": { "readOnly": true, "destructive": false }
     },
     {
       "name": "usage_chart",
-      "description": "返回当前文件夹各条目占用占比，用于图表显示（核心功能3）。参数 path 为文件夹路径。",
+      "description": "返回当前文件夹各条目占用占比，用于图表显示（核心功能3）。参数 path 为文件夹路径。返回 {ok:true, output:{shares:[{name,size,share}], total}}，share 为 0-100 的百分比数字。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -70,28 +107,227 @@
       "outputSchema": {
         "type": "object",
         "properties": {
-          "shares": { "type": "array", "items": { "type": "object" } }
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "shares": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "size": { "type": "number" },
+                    "share": { "type": "number", "description": "占当前文件夹总量的百分比，0-100" }
+                  }
+                }
+              },
+              "total": { "type": "number" }
+            }
+          }
         }
       },
-      "annotations": { "destructive": false }
+      "annotations": { "readOnly": true, "destructive": false }
     },
     {
       "name": "delete_file",
-      "description": "删除一个文件并返回删除后的占用情况（核心功能4）。参数 path 为要删除的文件路径。此操作不可逆。",
+      "description": "删除一个文件并返回删除后其所在文件夹的占用情况（核心功能4）。参数 path 为要删除的文件路径（必填、非空字符串）。此操作不可逆。返回 {ok:true, output:{status:'deleted', path, total}}，total 为被删除文件所在文件夹重新扫描后的总占用。",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "path": { "type": "string", "description": "要删除的文件路径" }
+          "path": { "type": "string", "description": "要删除的文件路径，例如 \"testdata/big.bin\"" }
         },
         "required": ["path"]
       },
       "outputSchema": {
         "type": "object",
         "properties": {
-          "status": { "type": "string" }
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "status": { "type": "string", "description": "固定为 'deleted'" },
+              "path": { "type": "string", "description": "被删除的文件路径" },
+              "total": { "type": "number", "description": "被删除文件所在文件夹重新扫描后的总占用" }
+            }
+          }
         }
       },
       "annotations": { "destructive": true }
+    },
+    {
+      "name": "filter_files",
+      "description": "按类型筛选文件夹中的条目（新功能：按类型筛选）。参数 path 为文件夹路径，kind 为 'file'（仅文件）、'directory'（仅文件夹/目录）或 'all'（全部）。注意 fs 返回的目录 kind 实际值是 'directory'（不是 'folder'）。返回 {ok:true, output:{items:[...], total}}，total 为筛选后条目占用之和。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "要筛选的文件夹路径" },
+          "kind": { "type": "string", "enum": ["file", "directory", "all"], "description": "条目类型：file=仅文件，directory=仅文件夹，all=全部" }
+        },
+        "required": ["path", "kind"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "size": { "type": "number" },
+                    "path": { "type": "string" },
+                    "share": { "type": "number" }
+                  }
+                }
+              },
+              "total": { "type": "number" }
+            }
+          }
+        }
+      },
+      "annotations": { "readOnly": true, "destructive": false }
+    },
+    {
+      "name": "search_files",
+      "description": "递归搜索名称中包含查询字符串的文件/文件夹（新功能：名称搜索），大小写不敏感。参数 query 为必填非空字符串，path 为可选起始路径（默认应用根目录）。受最大深度 8 与最多 200 次目录访问限制以防卡死。返回 {ok:true, output:{results:[{name,path,size,kind}], count}}。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "要搜索的名称片段，大小写不敏感，不能为空" },
+          "path": { "type": "string", "description": "搜索起始文件夹路径，省略则从应用根目录开始" }
+        },
+        "required": ["query"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "path": { "type": "string" },
+                    "size": { "type": "number" },
+                    "kind": { "type": "string", "description": "'directory' 或 'file' 等" }
+                  }
+                }
+              },
+              "count": { "type": "number" }
+            }
+          }
+        }
+      },
+      "annotations": { "readOnly": true, "destructive": false }
+    },
+    {
+      "name": "export_report",
+      "description": "扫描指定文件夹并生成纯文本占用报告（新功能：导出占用报告），含每项人类可读大小与百分比，写入应用私有目录。参数 path 为要扫描的文件夹路径，target 为可选写入目标（默认 'testdata/usage-report.txt'）。返回 {ok:true, output:{path, bytes}}，bytes 为写入文本字节数。默认目标会在重复调用时被覆盖。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "要生成报告的文件夹路径" },
+          "target": { "type": "string", "description": "写入路径（相对应用根目录），默认 'testdata/usage-report.txt'" }
+        },
+        "required": ["path"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "path": { "type": "string", "description": "实际写入路径" },
+              "bytes": { "type": "number", "description": "写入文本的字节数" }
+            }
+          }
+        }
+      },
+      "annotations": { "destructive": true }
+    },
+    {
+      "name": "compare_folders",
+      "description": "比较两个文件夹的递归总占用（新功能：比较两个文件夹）。参数 paths 为恰好 2 个文件夹路径的字符串数组。返回 {ok:true, output:{folders:[{path,total}], difference}}，difference = 第一个文件夹总占用 - 第二个文件夹总占用。每次调用重置目录访问计数，避免跨调用偏差。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "恰好两个文件夹路径",
+            "items": { "type": "string" },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": ["paths"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "folders": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": { "type": "string" },
+                    "total": { "type": "number" }
+                  }
+                }
+              },
+              "difference": { "type": "number" }
+            }
+          }
+        }
+      },
+      "annotations": { "readOnly": true, "destructive": false }
+    },
+    {
+      "name": "list_roots",
+      "description": "列出应用可见的所有文件系统根目录及其可用性（新功能辅助，供总管定位路径）。无参数。返回 {ok:true, output:{roots:[{id,label,mode,exists}]}}。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "output": {
+            "type": "object",
+            "properties": {
+              "roots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "label": { "type": "string" },
+                    "mode": { "type": "string", "description": "'writable' | 'read_only' | 'unavailable'" },
+                    "exists": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "annotations": { "readOnly": true, "destructive": false }
     }
   ],
   "requests": [],
