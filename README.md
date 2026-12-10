@@ -11,6 +11,29 @@
 
 ## 改了什么 / 迁移说明
 
+## 本地开发（git clone 后直接运行）
+
+适合把仓库 clone 到自己机器、改代码并用 `acdev dev` 本地预览。官方要求的版本口径是 **Bun 1.4+、acdev CLI 1.2.3**；acdev dev 会在本机启动 Dopame 运行时（不需要额外装数据库或其他服务）。
+
+```bash
+# 1) 环境：先装 Bun 1.4+（https://bun.sh），再装 acdev CLI 1.2.3
+curl -fsSL https://dl.0x00.community/acdev/install.sh | sh -s -- --version 1.2.3
+
+# 2) 拉仓库并安装依赖
+git clone https://github.com/0x00-Migration/app-gdu-KAPIDAWANG.git
+cd app-gdu-KAPIDAWANG
+bun install
+
+# 3) 自检并运行（改代码会自动刷新）
+acdev doctor          # 检查 acdev/运行时/项目依赖是否就绪，有问题按提示修复
+acdev check           # 校验清单：应输出 ok: gdu, app
+acdev dev             # 启动本地 Dopame 会话；按终端提示打开应用窗口
+```
+
+`bun install` 安装 `package.json` 中的 `@acde/api`（指向仓库内 `.acde-sdk`）等依赖；所有依赖已随仓库提供，无需联网获取应用专用包。打开应用窗口后，按下面「核心功能怎么验」操作即可。若只想在 Dopame OS 里安装成正式应用，走「三、服务 / 评测机」的安装流程，不需要本地开发步骤。
+
+## 改了什么 / 迁移说明
+
 原项目是 Go 终端程序。Dopame OS 的应用是网页 + 可选的 JS 后端，页面通过系统模块访问能力。本版本做了如下适配：
 
 - 使用平台自带的 `acde:fs` 文件系统模块实现目录扫描、逐层进入、删除与占用重新统计，**不需要打包任何原生二进制**（因此无架构/依赖问题，天然 Linux x86_64 可运行）。
