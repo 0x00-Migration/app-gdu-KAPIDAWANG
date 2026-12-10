@@ -1,0 +1,40 @@
+{
+  "baseBranch": "develop",
+  "testCommand": null,
+  "maxAgentTurns": 30,
+  "allowedTools": [
+    "Read",
+    "Glob",
+    "Grep",
+    "Edit",
+    "Write",
+    "Bash"
+  ],
+  "agentTimeoutMs": 900000,
+  "model": "claude-fable-5",
+  "llmProvider": "claude",
+  "lastModelsByProvider": {
+    "claude": "claude-fable-5"
+  },
+  "ticketSource": "github",
+  "jiraBaseUrl": "",
+  "jiraPrLinkPhrase": "Relates to",
+  "jiraRules": {
+    "afterPrOpened": {
+      "enabled": false,
+      "action": "none",
+      "targetStatus": "In Review",
+      "label": ""
+    }
+  },
+  "githubRules": {
+    "afterPrOpened": {
+      "enabled": false,
+      "action": "none",
+      "targetStatus": "In Review",
+      "label": ""
+    }
+  },
+  "permissionMode": "full_auto",
+  "skills": []
+}
